@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getWorkOrders, assignWorkOrder, suggestTechnician } from '../../api/workOrders';
+import { getWorkOrders, getAllWorkOrders, assignWorkOrder, suggestTechnician } from '../../api/workOrders';
 import { getUsers } from '../../api/users';
 import { WorkOrder, User, TechnicianScore, Priority } from '../../types';
 import PageHeader from '../../components/PageHeader';
@@ -9,6 +9,7 @@ import PriorityBadge from '../../components/PriorityBadge';
 import Modal from '../../components/Modal';
 import { useToast } from '../../contexts/ToastContext';
 import { Wrench, UserCheck, Calendar, FileText, ClipboardList, Info } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 
 const WorkOrderBoard = () => {
   const [orders, setOrders] = useState<WorkOrder[]>([]);
@@ -23,6 +24,7 @@ const WorkOrderBoard = () => {
   const [assignedTechId, setAssignedTechId] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const { addToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const fetchOrders = () => {
     setLoading(true);
@@ -54,6 +56,32 @@ const WorkOrderBoard = () => {
         .finally(() => setSuggestLoading(false));
     }
   };
+
+  useEffect(() => {
+    const requestIdParam = searchParams.get('requestId');
+    if (loading || !requestIdParam) return;
+
+    const requestId = Number(requestIdParam);
+    setSearchParams({}, { replace: true });
+    if (!Number.isInteger(requestId) || requestId < 1) {
+      addToast('This notification has an invalid request link', 'error');
+      return;
+    }
+
+    getAllWorkOrders()
+      .then((allOrders) => {
+        const order = allOrders.find((item) => item.request_id === requestId);
+        if (!order) {
+          addToast(`No work order was found for request #${requestId}`, 'error');
+          return;
+        }
+        void handleRowClick(order);
+      })
+      .catch((error) => {
+        console.error('Failed to load work order from notification', error);
+        addToast('Could not load this work order', 'error');
+      });
+  }, [loading, searchParams, setSearchParams, addToast]);
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();

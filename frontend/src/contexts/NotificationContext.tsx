@@ -2,13 +2,17 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Notification } from '../types';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
-import { getNotifications } from '../api/notifications';
+import {
+  getNotifications,
+  markAllAsRead as markAllNotificationsRead,
+  markAsRead as markNotificationRead
+} from '../api/notifications';
 
 interface NotificationContextType {
   notifications: Notification[];
   unreadCount: number;
-  markAsRead: (id: number) => void;
-  markAllAsRead: () => void;
+  markAsRead: (id: number) => Promise<void>;
+  markAllAsRead: () => Promise<void>;
 }
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
@@ -26,7 +30,11 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     // Fetch initial notifications
     getNotifications({ limit: 20 })
-      .then((res) => setNotifications(res.items))
+      .then((res) => setNotifications((current) => {
+        const fetchedIds = new Set(res.items.map((item) => item.id));
+        const liveNotifications = current.filter((item) => !fetchedIds.has(item.id));
+        return [...res.items, ...liveNotifications];
+      }))
       .catch((err) => console.error('Failed to fetch notifications', err));
 
     const token = localStorage.getItem('access_token') || '';
@@ -42,9 +50,14 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       ws.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data);
-          setNotifications((prev) => [data, ...prev]);
-          addToast(data.message || 'New notification', 'info');
+          const eventData = JSON.parse(event.data);
+          if (eventData.event && eventData.event !== 'NEW_NOTIFICATION') return;
+          const notification = eventData.data || eventData;
+          setNotifications((prev) => [
+            notification,
+            ...prev.filter((item) => item.id !== notification.id)
+          ]);
+          addToast(notification.message || 'New notification', 'info');
         } catch (e) {
           console.error('Error parsing notification', e);
         }
@@ -70,12 +83,33 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
-  const markAsRead = (id: number) => {
+  const markAsRead = async (id: number) => {
+    const notification = notifications.find((item) => item.id === id);
+    if (!notification || notification.is_read) return;
+
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
+    try {
+      await markNotificationRead(id);
+    } catch (error) {
+      setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: false } : n));
+      console.error('Failed to mark notification as read', error);
+      addToast('Could not mark notification as read', 'error');
+    }
   };
 
-  const markAllAsRead = () => {
+  const markAllAsRead = async () => {
+    const previousReadStates = new Map(notifications.map((item) => [item.id, item.is_read]));
     setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    try {
+      await markAllNotificationsRead();
+    } catch (error) {
+      setNotifications((current) => current.map((item) => ({
+        ...item,
+        is_read: previousReadStates.get(item.id) ?? item.is_read
+      })));
+      console.error('Failed to mark all notifications as read', error);
+      addToast('Could not mark notifications as read', 'error');
+    }
   };
 
   return (

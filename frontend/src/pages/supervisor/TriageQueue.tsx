@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { getAllRequests, triageRequest, updateRequestStatus } from '../../api/requests';
-import { assignWorkOrder } from '../../api/workOrders';
+import { assignWorkOrder, getAllWorkOrders } from '../../api/workOrders';
 import { getUsers } from '../../api/users';
 import { MaintenanceRequest, Priority, RequestStatus, User } from '../../types';
 import PageHeader from '../../components/PageHeader';
-import { AlertTriangle, Check, X, ShieldAlert, MapPin, Clock, Tag, UserCheck } from 'lucide-react';
+import { Check, X, ShieldAlert, MapPin, Clock, Tag, UserCheck } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import Modal from '../../components/Modal';
 import PriorityBadge from '../../components/PriorityBadge';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 const TriageQueue = () => {
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
@@ -21,6 +22,8 @@ const TriageQueue = () => {
   const [submitting, setSubmitting] = useState(false);
   const [updatingRequestId, setUpdatingRequestId] = useState<number | null>(null);
   const { addToast } = useToast();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const fetchRequests = () => {
     setLoading(true);
@@ -101,6 +104,44 @@ const TriageQueue = () => {
     }
   };
 
+  useEffect(() => {
+    const requestIdParam = searchParams.get('requestId');
+    if (loading || !requestIdParam) return;
+
+    const requestId = Number(requestIdParam);
+    setSearchParams({}, { replace: true });
+    if (!Number.isInteger(requestId) || requestId < 1) {
+      addToast('This notification has an invalid request link', 'error');
+      return;
+    }
+
+    const request = requests.find((item) => item.id === requestId);
+    if (!request) {
+      addToast(`Request #${requestId} could not be found`, 'error');
+      return;
+    }
+
+    if (request.status === 'triaged') {
+      openApproveModal(request);
+      return;
+    }
+
+    getAllWorkOrders()
+      .then((orders) => {
+        const order = orders.find((item) => item.request_id === requestId);
+        if (order) {
+          navigate(`/supervisor/work-orders?requestId=${requestId}`);
+          return;
+        }
+
+        document.getElementById(`request-${requestId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      })
+      .catch((error) => {
+        console.error('Failed to find work order for notification request', error);
+        addToast('Could not load this request’s work order', 'error');
+      });
+  }, [loading, requests, searchParams, setSearchParams, addToast, navigate]);
+
   // Check if there are other open requests at the same location to warning supervisor about potential duplicates
   const isPotentialDuplicate = (req: MaintenanceRequest) => {
     return requests.some(
@@ -141,6 +182,7 @@ const TriageQueue = () => {
             return (
               <div 
                 key={req.id} 
+                id={`request-${req.id}`}
                 className={`card p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 border-l-4 transition-all hover:shadow-md ${
                   hasDup ? 'border-l-amber-500' : 'border-l-primary-500'
                 }`}

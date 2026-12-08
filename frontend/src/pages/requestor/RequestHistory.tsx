@@ -7,6 +7,8 @@ import PriorityBadge from '../../components/PriorityBadge';
 import PageHeader from '../../components/PageHeader';
 import SearchBar from '../../components/SearchBar';
 import Modal from '../../components/Modal';
+import { useSearchParams } from 'react-router-dom';
+import { useToast } from '../../contexts/ToastContext';
 
 const RequestHistory = () => {
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
@@ -16,6 +18,8 @@ const RequestHistory = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const detailRequestId = useRef<number | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { addToast } = useToast();
 
   const refreshRequests = () => {
     getAllRequests()
@@ -69,6 +73,22 @@ const RequestHistory = () => {
       if (detailRequestId.current === request.id) setDetailLoading(false);
     }
   };
+
+  useEffect(() => {
+    const requestIdParam = searchParams.get('requestId');
+    if (loading || !requestIdParam) return;
+
+    const requestId = Number(requestIdParam);
+    setSearchParams({}, { replace: true });
+    if (!Number.isInteger(requestId) || requestId < 1) {
+      addToast('This notification has an invalid request link', 'error');
+      return;
+    }
+
+    const request = requests.find((item) => item.id === requestId);
+    if (request) void openRequest(request);
+    else addToast(`Request #${requestId} could not be found`, 'error');
+  }, [loading, requests, searchParams, setSearchParams, addToast]);
 
   const filtered = requests.filter(r => 
     r.description.toLowerCase().includes(search.toLowerCase()) || 
