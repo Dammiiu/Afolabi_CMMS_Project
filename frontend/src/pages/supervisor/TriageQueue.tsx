@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { getRequests, triageRequest } from '../../api/requests';
+import { getAllRequests, triageRequest, updateRequestStatus } from '../../api/requests';
 import { assignWorkOrder } from '../../api/workOrders';
 import { getUsers } from '../../api/users';
-import { MaintenanceRequest, Priority, User } from '../../types';
+import { MaintenanceRequest, Priority, RequestStatus, User } from '../../types';
 import PageHeader from '../../components/PageHeader';
 import { AlertTriangle, Check, X, ShieldAlert, MapPin, Clock, Tag, UserCheck } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
@@ -19,12 +19,13 @@ const TriageQueue = () => {
   const [reason, setReason] = useState('');
   const [selectedTechId, setSelectedTechId] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
+  const [updatingRequestId, setUpdatingRequestId] = useState<number | null>(null);
   const { addToast } = useToast();
 
   const fetchRequests = () => {
     setLoading(true);
-    getRequests({ status: 'triaged' })
-      .then((res) => setRequests(res.items))
+    getAllRequests()
+      .then(setRequests)
       .catch((err) => console.error(err))
       .finally(() => setLoading(false));
   };
@@ -76,7 +77,7 @@ const TriageQueue = () => {
         `Request ${status === 'approved' ? 'approved' : 'rejected'} successfully`,
         'success'
       );
-      setRequests((prev) => prev.filter((r) => r.id !== selectedReq.id));
+      fetchRequests();
       closeModal();
     } catch (err: any) {
       addToast(err.response?.data?.detail || 'Action failed', 'error');
@@ -85,10 +86,26 @@ const TriageQueue = () => {
     }
   };
 
+  const handleStatusChange = async (request: MaintenanceRequest, status: RequestStatus) => {
+    if (status === request.status) return;
+
+    setUpdatingRequestId(request.id);
+    try {
+      await updateRequestStatus(request.id, status);
+      addToast(`Request status updated to ${status.replace('_', ' ')}`, 'success');
+      fetchRequests();
+    } catch (err: any) {
+      addToast(err.response?.data?.detail || 'Status update failed', 'error');
+    } finally {
+      setUpdatingRequestId(null);
+    }
+  };
+
   // Check if there are other open requests at the same location to warning supervisor about potential duplicates
   const isPotentialDuplicate = (req: MaintenanceRequest) => {
     return requests.some(
-      (r) => r.id !== req.id && r.location_id === req.location_id && r.category === req.category
+      (r) => r.id !== req.id && r.location_id === req.location_id && r.category === req.category &&
+        !['completed', 'closed', 'rejected'].includes(r.status)
     );
   };
 
@@ -96,7 +113,7 @@ const TriageQueue = () => {
     <div className="space-y-6">
       <PageHeader 
         title="Triage Queue" 
-        description="Review, adjust priority, and approve or reject incoming university maintenance requests." 
+        description="Review incoming faults and update the status visible to each requestor."
       />
 
       {loading ? (
@@ -115,9 +132,7 @@ const TriageQueue = () => {
             <Check className="h-8 w-8" />
           </div>
           <h3 className="text-lg font-bold text-slate-800 mb-1">Queue is Clear!</h3>
-          <p className="text-slate-500 text-sm">
-            All maintenance requests have been successfully triaged.
-          </p>
+          <p className="text-slate-500 text-sm">No maintenance faults have been logged.</p>
         </div>
       ) : (
         <div className="grid gap-6">
@@ -140,6 +155,20 @@ const TriageQueue = () => {
                       {req.category}
                     </span>
                     <PriorityBadge priority={req.priority} />
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                      Status
+                      <select
+                        aria-label={`Update status for request ${req.id}`}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-700 capitalize"
+                        value={req.status}
+                        disabled={updatingRequestId === req.id}
+                        onChange={(event) => void handleStatusChange(req, event.target.value as RequestStatus)}
+                      >
+                        {(['submitted', 'triaged', 'approved', 'rejected', 'in_progress', 'completed', 'closed'] as RequestStatus[]).map((status) => (
+                          <option key={status} value={status}>{status.replace('_', ' ')}</option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
 
                   <p className="text-slate-900 font-medium text-base">{req.description}</p>
@@ -167,20 +196,22 @@ const TriageQueue = () => {
                   )}
                 </div>
 
-                <div className="flex gap-3 w-full md:w-auto">
-                  <button 
-                    onClick={() => openRejectModal(req)}
-                    className="flex-1 md:flex-none btn-secondary hover:bg-red-50 hover:text-red-600 hover:border-red-200 flex items-center justify-center px-4 py-2"
-                  >
-                    <X className="h-4 w-4 mr-1.5" /> Reject
-                  </button>
-                  <button 
-                    onClick={() => openApproveModal(req)}
-                    className="flex-1 md:flex-none btn-primary bg-emerald-600 hover:bg-emerald-700 flex items-center justify-center px-4 py-2"
-                  >
-                    <Check className="h-4 w-4 mr-1.5" /> Approve
-                  </button>
-                </div>
+                {req.status === 'triaged' && (
+                  <div className="flex gap-3 w-full md:w-auto">
+                    <button
+                      onClick={() => openRejectModal(req)}
+                      className="flex-1 md:flex-none btn-secondary hover:bg-red-50 hover:text-red-600 hover:border-red-200 flex items-center justify-center px-4 py-2"
+                    >
+                      <X className="h-4 w-4 mr-1.5" /> Reject
+                    </button>
+                    <button
+                      onClick={() => openApproveModal(req)}
+                      className="flex-1 md:flex-none btn-primary bg-emerald-600 hover:bg-emerald-700 flex items-center justify-center px-4 py-2"
+                    >
+                      <Check className="h-4 w-4 mr-1.5" /> Approve
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}

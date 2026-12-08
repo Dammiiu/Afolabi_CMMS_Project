@@ -35,3 +35,12 @@ class WorkOrder(Base):
     technician = relationship("User", back_populates="assigned_work_orders", foreign_keys=[assigned_technician_id])
     creator = relationship("User", back_populates="created_work_orders", foreign_keys=[created_by])
     maintenance_record = relationship("MaintenanceRecord", back_populates="work_order", uselist=False)
+
+
+class WorkOrderAssignment(Base):
+    __tablename__ = "work_order_assignments"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    work_order_id: Mapped[int] = mapped_column(ForeignKey("work_orders.id"), nullable=False, index=True)
+    technician_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    assigned_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

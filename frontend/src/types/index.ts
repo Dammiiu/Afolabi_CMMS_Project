@@ -125,7 +125,10 @@ export interface AnalyticsOverview {
   total_requests: number;
   open_requests: number;
   completed_requests: number;
-  avg_response_time_hours: number;
+  avg_response_time_hours: number | null;
+  reduction_vs_manual_baseline_percent: number | null;
+  evaluation_period_days: number;
+  average_response_sample_size: number;
   completion_rate_percent: number;
   active_work_orders: number;
   total_technicians: number;
@@ -143,8 +146,8 @@ export interface TechnicianWorkload {
 }
 
 export interface ResponseTimeTrend {
-  month: string;
-  avg_response_hours: number;
+  name: string;
+  hours: number | null;
 }
 
 export interface MonthlyTrend {

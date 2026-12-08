@@ -20,6 +20,10 @@ class TriageUpdate(BaseModel):
     status: StatusEnum
     reason: Optional[str] = None
 
+class RequestStatusUpdate(BaseModel):
+    status: StatusEnum
+    reason: Optional[str] = None
+
 from app.schemas.location import LocationOut
 from app.schemas.user import UserOut
 

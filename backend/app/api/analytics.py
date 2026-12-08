@@ -1,51 +1,98 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import func
-from typing import List, Dict
+from sqlalchemy import func, select
 import csv
 import io
 from datetime import datetime, timedelta
 
 from app.core.dependencies import get_db, require_role
 from app.models.maintenance_request import MaintenanceRequest, StatusEnum, CategoryEnum
-from app.models.work_order import WorkOrder, WOStatusEnum
+from app.models.work_order import WorkOrder, WorkOrderAssignment, WOStatusEnum
 from app.models.user import User, RoleEnum
 from app.models.maintenance_record import MaintenanceRecord
 from app.models.location import Location
+from app.models.audit_log import AuditLog
 
 router = APIRouter()
 
+EVALUATION_PERIOD_DAYS = 30
+MANUAL_BASELINE_HOURS = 156.0
+
+
+def _operational_request_ids(db: Session):
+    submitted_request_ids = select(AuditLog.entity_id).where(
+        AuditLog.entity_type == "MaintenanceRequest",
+        AuditLog.action == "Submitted Request",
+        AuditLog.entity_id.isnot(None)
+    )
+    return select(MaintenanceRequest.id).where(
+        MaintenanceRequest.id.in_(submitted_request_ids),
+        ~MaintenanceRequest.description.ilike("%[MANUAL ERA]%"),
+        ~MaintenanceRequest.description.ilike("%[TEST]%"),
+        ~MaintenanceRequest.description.ilike("%[DEMO]%"),
+        ~MaintenanceRequest.description.ilike("%test entry%")
+    )
+
+
+def _operational_requests(db: Session):
+    return db.query(MaintenanceRequest).filter(
+        MaintenanceRequest.id.in_(_operational_request_ids(db))
+    )
+
+
+def _average_report_to_assignment_hours(db: Session, now: datetime) -> tuple[float | None, int]:
+    period_start = now - timedelta(days=EVALUATION_PERIOD_DAYS)
+    operational_request_ids = _operational_request_ids(db)
+    assignments = db.query(
+        MaintenanceRequest.id,
+        MaintenanceRequest.submitted_at,
+        func.min(WorkOrderAssignment.assigned_at)
+    ).join(
+        WorkOrder, WorkOrder.request_id == MaintenanceRequest.id
+    ).join(
+        WorkOrderAssignment, WorkOrderAssignment.work_order_id == WorkOrder.id
+    ).filter(
+        MaintenanceRequest.id.in_(operational_request_ids),
+        MaintenanceRequest.submitted_at >= period_start,
+        MaintenanceRequest.submitted_at < now,
+        WorkOrderAssignment.assigned_at >= MaintenanceRequest.submitted_at,
+        WorkOrderAssignment.assigned_at <= now
+    ).group_by(
+        MaintenanceRequest.id,
+        MaintenanceRequest.submitted_at
+    ).all()
+
+    durations = [
+        (assigned_at - submitted_at).total_seconds() / 3600
+        for _, submitted_at, assigned_at in assignments
+    ]
+    return (sum(durations) / len(durations) if durations else None, len(durations))
+
+
 @router.get("/overview")
 def get_overview(db: Session = Depends(get_db), user: User = Depends(require_role(["admin", "supervisor"]))):
-    total_reqs = db.query(MaintenanceRequest).count()
-    open_reqs = db.query(MaintenanceRequest).filter(
+    requests = _operational_requests(db)
+    total_reqs = requests.count()
+    open_reqs = requests.filter(
         MaintenanceRequest.status.in_([StatusEnum.submitted, StatusEnum.triaged, StatusEnum.approved, StatusEnum.in_progress])
     ).count()
-    completed_reqs = db.query(MaintenanceRequest).filter(
+    completed_reqs = requests.filter(
         MaintenanceRequest.status.in_([StatusEnum.completed, StatusEnum.closed])
     ).count()
-    
+
+    operational_request_ids = _operational_request_ids(db)
     active_wos = db.query(WorkOrder).filter(
+        WorkOrder.request_id.in_(operational_request_ids),
         WorkOrder.status.in_([WOStatusEnum.assigned, WOStatusEnum.in_progress])
     ).count()
     total_techs = db.query(User).filter(User.role == RoleEnum.technician, User.is_active == True).count()
-    
-    # Calculate average resolution time for automated system (in hours)
-    records = db.query(MaintenanceRecord).join(WorkOrder).join(MaintenanceRequest).filter(
-        ~MaintenanceRequest.description.like("[MANUAL ERA]%")
-    ).all()
-    
-    total_hours = 0
-    count = 0
-    for r in records:
-        wo = r.work_order
-        if wo and wo.request:
-            diff = r.completed_at - wo.request.submitted_at
-            total_hours += diff.total_seconds() / 3600.0
-            count += 1
-            
-    avg_response = round(total_hours / count, 1) if count > 0 else 24.5
+    now = datetime.utcnow()
+    avg_response, assigned_request_count = _average_report_to_assignment_hours(db, now)
+    reduction = (
+        round((MANUAL_BASELINE_HOURS - avg_response) / MANUAL_BASELINE_HOURS * 100, 1)
+        if avg_response is not None else None
+    )
 
     return {
         "total_requests": total_reqs,
@@ -54,33 +101,44 @@ def get_overview(db: Session = Depends(get_db), user: User = Depends(require_rol
         "active_work_orders": active_wos,
         "total_technicians": total_techs,
         "completion_rate_percent": round((completed_reqs / total_reqs * 100) if total_reqs > 0 else 0, 1),
-        "avg_response_time_hours": avg_response
+        "avg_response_time_hours": round(avg_response, 1) if avg_response is not None else None,
+        "reduction_vs_manual_baseline_percent": reduction,
+        "evaluation_period_days": EVALUATION_PERIOD_DAYS,
+        "average_response_sample_size": assigned_request_count
     }
 
 @router.get("/by-category")
 def get_by_category(db: Session = Depends(get_db), user: User = Depends(require_role(["admin", "supervisor"]))):
-    results = db.query(MaintenanceRequest.category, func.count(MaintenanceRequest.id))\
-                .group_by(MaintenanceRequest.category).all()
+    results = _operational_requests(db).with_entities(
+        MaintenanceRequest.category,
+        func.count(MaintenanceRequest.id)
+    ).group_by(MaintenanceRequest.category).all()
     return [{"category": cat.value, "count": count} for cat, count in results]
 
 @router.get("/by-location")
 def get_by_location(db: Session = Depends(get_db), user: User = Depends(require_role(["admin", "supervisor"]))):
-    results = db.query(Location.name, func.count(MaintenanceRequest.id))\
-                .join(MaintenanceRequest, Location.id == MaintenanceRequest.location_id)\
-                .group_by(Location.name).all()
+    results = _operational_requests(db).join(
+        Location, Location.id == MaintenanceRequest.location_id
+    ).with_entities(
+        Location.name,
+        func.count(MaintenanceRequest.id)
+    ).group_by(Location.name).all()
     return [{"location_name": name, "count": count} for name, count in results]
 
 @router.get("/technician-workload")
 def get_technician_workload(db: Session = Depends(get_db), user: User = Depends(require_role(["admin", "supervisor"]))):
     technicians = db.query(User).filter(User.role == RoleEnum.technician).all()
     workload = []
+    operational_request_ids = _operational_request_ids(db)
     for tech in technicians:
         active = db.query(WorkOrder).filter(
             WorkOrder.assigned_technician_id == tech.id,
+            WorkOrder.request_id.in_(operational_request_ids),
             WorkOrder.status.in_([WOStatusEnum.assigned, WOStatusEnum.in_progress])
         ).count()
         completed = db.query(WorkOrder).filter(
             WorkOrder.assigned_technician_id == tech.id,
+            WorkOrder.request_id.in_(operational_request_ids),
             WorkOrder.status.in_([WOStatusEnum.completed, WOStatusEnum.closed])
         ).count()
         workload.append({
@@ -92,67 +150,38 @@ def get_technician_workload(db: Session = Depends(get_db), user: User = Depends(
 
 @router.get("/response-time-trend")
 def get_response_time_trend(db: Session = Depends(get_db), user: User = Depends(require_role(["admin", "supervisor"]))):
-    # Differentiate manual era vs automated system average response times for Chapter 4 comparison chart
-    # Manual Era (older tickets logged with "[MANUAL ERA]" prefix)
-    manual_records = db.query(MaintenanceRecord).join(WorkOrder).join(MaintenanceRequest).filter(
-        MaintenanceRequest.description.like("[MANUAL ERA]%")
-    ).all()
-    
-    manual_total_hours = 0
-    manual_count = 0
-    for r in manual_records:
-        wo = r.work_order
-        if wo and wo.request:
-            diff = r.completed_at - wo.request.submitted_at
-            manual_total_hours += diff.total_seconds() / 3600.0
-            manual_count += 1
-            
-    manual_avg = round(manual_total_hours / manual_count, 1) if manual_count > 0 else 168.0
-
-    # Automated CMMS system tickets
-    auto_records = db.query(MaintenanceRecord).join(WorkOrder).join(MaintenanceRequest).filter(
-        ~MaintenanceRequest.description.like("[MANUAL ERA]%")
-    ).all()
-    
-    auto_total_hours = 0
-    auto_count = 0
-    for r in auto_records:
-        wo = r.work_order
-        if wo and wo.request:
-            diff = r.completed_at - wo.request.submitted_at
-            auto_total_hours += diff.total_seconds() / 3600.0
-            auto_count += 1
-            
-    auto_avg = round(auto_total_hours / auto_count, 1) if auto_count > 0 else 24.0
-
+    now = datetime.utcnow()
+    average, _ = _average_report_to_assignment_hours(db, now)
     return [
-        {"name": "Manual Process (Baseline)", "hours": manual_avg},
-        {"name": "Automated CMMS (AATU)", "hours": auto_avg}
+        {"name": "Manual Baseline", "hours": MANUAL_BASELINE_HOURS},
+        {"name": "CMMS Report-to-Assignment", "hours": round(average, 1) if average is not None else None}
     ]
 
 @router.get("/monthly-trend")
 def get_monthly_trend(db: Session = Depends(get_db), user: User = Depends(require_role(["admin", "supervisor"]))):
-    # Returns last 3 months
     now = datetime.utcnow()
     trend = []
-    for i in range(3, 0, -1):
-        start_date = now - timedelta(days=i*30)
-        end_date = now - timedelta(days=(i-1)*30)
-        
-        submitted = db.query(MaintenanceRequest).filter(
+    for months_ago in (2, 1, 0):
+        month_index = now.year * 12 + now.month - 1 - months_ago
+        year, month = divmod(month_index, 12)
+        start_date = datetime(year, month + 1, 1)
+        next_month_index = month_index + 1
+        end_year, end_month = divmod(next_month_index, 12)
+        end_date = datetime(end_year, end_month + 1, 1)
+
+        requests = _operational_requests(db)
+        submitted = requests.filter(
             MaintenanceRequest.submitted_at >= start_date,
             MaintenanceRequest.submitted_at < end_date
         ).count()
-        
-        completed = db.query(MaintenanceRequest).filter(
+        completed = _operational_requests(db).filter(
             MaintenanceRequest.status.in_([StatusEnum.completed, StatusEnum.closed]),
             MaintenanceRequest.updated_at >= start_date,
             MaintenanceRequest.updated_at < end_date
         ).count()
-        
-        month_name = start_date.strftime("%B")
+
         trend.append({
-            "month": month_name,
+            "month": start_date.strftime("%b %Y"),
             "submitted": submitted,
             "completed": completed
         })
@@ -160,7 +189,10 @@ def get_monthly_trend(db: Session = Depends(get_db), user: User = Depends(requir
 
 @router.get("/export/csv")
 def export_csv(db: Session = Depends(get_db), user: User = Depends(require_role(["admin", "supervisor"]))):
-    records = db.query(MaintenanceRecord).all()
+    operational_request_ids = _operational_request_ids(db)
+    records = db.query(MaintenanceRecord).join(WorkOrder).filter(
+        WorkOrder.request_id.in_(operational_request_ids)
+    ).all()
     output = io.StringIO()
     writer = csv.writer(output)
     
@@ -216,7 +248,7 @@ def export_pdf(db: Session = Depends(get_db), user: User = Depends(require_role(
         ["Open Fault Tickets", str(overview["open_requests"])],
         ["Closed/Completed Tickets", str(overview["completed_requests"])],
         ["Active Repair Work Orders", str(overview["active_work_orders"])],
-        ["Average Resolution Speed", f"{overview['avg_response_time_hours']} hours"],
+        ["Average Report-to-Assignment Time", f"{overview['avg_response_time_hours'] if overview['avg_response_time_hours'] is not None else 'N/A'} hours"],
         ["Completion Rate", f"{overview['completion_rate_percent']}%"]
     ]
     
@@ -232,14 +264,14 @@ def export_pdf(db: Session = Depends(get_db), user: User = Depends(require_role(
     story.append(Spacer(1, 20))
     
     # Diagnostic comparison note
-    story.append(Paragraph("Chapter 4 Performance Comparison (Manual Baseline vs Digital CMMS)", styles['Heading3']))
+    story.append(Paragraph("Report-to-Assignment Comparison (Manual Baseline vs Digital CMMS)", styles['Heading3']))
     trend = get_response_time_trend(db, user)
     story.append(Spacer(1, 10))
     
     comp_data = [
-        ["Maintenance Approach", "Average Response Time (Hours)"],
-        [trend[0]["name"], f"{trend[0]['hours']} hrs (Approx 7 days)"],
-        [trend[1]["name"], f"{trend[1]['hours']} hrs (Approx 1.0 day)"]
+        ["Maintenance Approach", "Average Report-to-Assignment Time (Hours)"],
+        [trend[0]["name"], f"{trend[0]['hours']} hrs"],
+        [trend[1]["name"], f"{trend[1]['hours'] if trend[1]['hours'] is not None else 'N/A'} hrs"]
     ]
     t2 = Table(comp_data, colWidths=[220, 180])
     t2.setStyle(TableStyle([

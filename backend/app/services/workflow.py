@@ -40,15 +40,25 @@ async def approve_request(db: Session, request_id: int, supervisor: User, priori
     if priority_override:
         req.priority = priority_override
 
-    wo = WorkOrder(
-        request_id=req.id,
-        created_by=supervisor.id,
-        priority=req.priority,
-        status=WOStatusEnum.pending
-    )
-    db.add(wo)
+    wo = db.query(WorkOrder).filter(WorkOrder.request_id == req.id).first()
+    if wo is None:
+        wo = WorkOrder(
+            request_id=req.id,
+            created_by=supervisor.id,
+            priority=req.priority,
+            status=WOStatusEnum.pending
+        )
+        db.add(wo)
+    else:
+        wo.priority = req.priority
+        wo.status = WOStatusEnum.assigned if wo.assigned_technician_id else WOStatusEnum.pending
     
-    log = AuditLog(user_id=supervisor.id, action="Approved Request", entity_type="MaintenanceRequest", entity_id=req.id)
+    log = AuditLog(
+        user_id=supervisor.id,
+        action="Approved Request",
+        entity_type="MaintenanceRequest",
+        entity_id=req.id
+    )
     db.add(log)
     db.commit()
     db.refresh(wo)

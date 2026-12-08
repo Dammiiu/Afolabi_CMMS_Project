@@ -26,49 +26,57 @@ const AnalyticsDashboard = () => {
   const [responseTimeData, setResponseTimeData] = useState<ResponseTimeTrend[]>([]);
   const [monthlyTrendData, setMonthlyTrendData] = useState<MonthlyTrend[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+
+  const loadAllData = async () => {
+    try {
+      const [
+        overRes,
+        catRes,
+        locRes,
+        workRes,
+        timeRes,
+        trendRes
+      ] = await Promise.all([
+        getOverview(),
+        getRequestsByCategory(),
+        getRequestsByLocation(),
+        getTechnicianWorkload(),
+        getResponseTimeTrends(),
+        getMonthlyTrends()
+      ]);
+
+      setOverview(overRes);
+      setCategoryData(catRes);
+      setLocationData(locRes);
+      setWorkloadData(workRes);
+      setResponseTimeData(timeRes);
+      setMonthlyTrendData(trendRes);
+      setRefreshError(null);
+    } catch (err) {
+      console.error('Failed to load analytics data', err);
+      setRefreshError('Analytics could not be refreshed. Showing the most recent data available.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     document.title = 'Analytics | AATU CMMS';
-    
-    const loadAllData = async () => {
-      setLoading(true);
-      try {
-        const [
-          overRes, 
-          catRes, 
-          locRes, 
-          workRes, 
-          timeRes, 
-          trendRes
-        ] = await Promise.all([
-          getOverview(),
-          getRequestsByCategory(),
-          getRequestsByLocation(),
-          getTechnicianWorkload(),
-          getResponseTimeTrends(),
-          getMonthlyTrends()
-        ]);
-        
-        setOverview(overRes);
-        setCategoryData(catRes);
-        setLocationData(locRes);
-        setWorkloadData(workRes);
-        setResponseTimeData(timeRes);
-        setMonthlyTrendData(trendRes);
-      } catch (err) {
-        console.error('Failed to load analytics data', err);
-      } finally {
-        setLoading(false);
-      }
+    void loadAllData();
+
+    const intervalId = window.setInterval(() => void loadAllData(), 30000);
+    window.addEventListener('focus', loadAllData);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', loadAllData);
     };
-    
-    loadAllData();
   }, []);
 
-  if (loading || !overview) {
+  if (loading) {
     return (
       <div className="space-y-6">
-        <PageHeader title="Analytics Dashboard" description="Loading real-time facilities performance metrics..." />
+        <PageHeader title="Analytics Dashboard" description={refreshError || 'Loading facilities performance metrics...'} />
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
           {[1, 2, 3, 4].map((i) => (
             <div key={i} className="card h-28 animate-pulse bg-slate-100 rounded-xl" />
@@ -82,6 +90,17 @@ const AnalyticsDashboard = () => {
     );
   }
 
+  if (!overview) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Analytics Dashboard" description="Facilities performance metrics are unavailable." />
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {refreshError || 'Analytics could not be loaded.'}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8 animate-fade-in">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -90,9 +109,15 @@ const AnalyticsDashboard = () => {
           description="Evaluate the effectiveness of the digital CMMS compared with the manual paper-based approach." 
         />
         <div className="text-sm font-semibold text-slate-500 bg-white border border-slate-200 px-3 py-1.5 rounded-lg shadow-sm">
-          Live Data Syncing
+          Live · refreshes every 30 seconds
         </div>
       </div>
+
+      {refreshError && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {refreshError}
+        </div>
+      )}
 
       {/* KPI Cards Row */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -101,21 +126,23 @@ const AnalyticsDashboard = () => {
           value={overview.total_requests} 
           icon={FileText} 
           color="bg-primary-500" 
-          trend={{ value: 12.4, isPositive: true }}
         />
         <StatCard 
-          title="Average Response Speed" 
-          value={`${overview.avg_response_time_hours} hrs`} 
+          title="Average Report-to-Assignment Time"
+          value={overview.avg_response_time_hours === null ? 'N/A' : `${overview.avg_response_time_hours} hrs`}
           icon={Clock} 
           color="bg-blue-500" 
-          trend={{ value: 85.7, isPositive: true }} // before was 168 hours
+          trend={{
+            value: overview.reduction_vs_manual_baseline_percent,
+            isPositive: overview.reduction_vs_manual_baseline_percent !== null && overview.reduction_vs_manual_baseline_percent >= 0,
+            label: 'Reduction vs manual baseline'
+          }}
         />
         <StatCard 
           title="Repair Completion Rate" 
           value={`${overview.completion_rate_percent}%`} 
           icon={CheckCircle} 
           color="bg-emerald-500" 
-          trend={{ value: 4.2, isPositive: true }}
         />
         <StatCard 
           title="Active Work Orders" 
@@ -132,10 +159,10 @@ const AnalyticsDashboard = () => {
           <div>
             <h3 className="font-bold text-slate-800 text-lg flex items-center">
               <BarChart2 className="h-5 w-5 mr-1.5 text-primary-700" />
-              Response Time Comparison (Hours)
+              Report-to-Assignment Time (Hours)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Empirical evidence comparing manual paper process against the new automated workflow.
+              Last {overview.evaluation_period_days} days; average for {overview.average_response_sample_size} assigned requests submitted in this period. Manual baseline: 156 hours.
             </p>
           </div>
           <div className="h-64 mt-6">
@@ -143,7 +170,7 @@ const AnalyticsDashboard = () => {
               <BarChart data={responseTimeData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                 <XAxis dataKey="name" tickLine={false} />
-                <YAxis label={{ value: 'Average Time (Hours)', angle: -90, position: 'insideLeft', offset: 10 }} />
+                <YAxis label={{ value: 'Report-to-Assignment (Hours)', angle: -90, position: 'insideLeft', offset: 10 }} />
                 <RechartsTooltip />
                 <Bar dataKey="hours" radius={[8, 8, 0, 0]}>
                   {responseTimeData.map((entry, index) => (
@@ -201,7 +228,7 @@ const AnalyticsDashboard = () => {
               Monthly Fault Volume Trend
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Comparison of submitted tickets against successfully completed work orders over last 3 months.
+              Requests submitted and completed by calendar month, including the current month.
             </p>
           </div>
           <div className="h-64 mt-6">

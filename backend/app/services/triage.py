@@ -26,7 +26,7 @@ def triage_request(db: Session, category: str, location_id: int, description: st
 
     # 3. Keyword detection
     desc_lower = description.lower()
-    critical_keywords = ['sparking','fire','flooding','collapse','leak','burst','exposed wire','short circuit','electrocution','smoke']
+    critical_keywords = ['sparking', 'fire', 'flooding', 'collapse', 'severe leak', 'major leak', 'burst', 'exposed wire', 'short circuit', 'electrocution', 'smoke']
     if any(keyword in desc_lower for keyword in critical_keywords):
         current_level = 3 # critical
 

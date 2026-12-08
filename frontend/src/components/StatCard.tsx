@@ -7,8 +7,9 @@ interface StatCardProps {
   icon: LucideIcon;
   color: string;
   trend?: {
-    value: number;
+    value: number | null;
     isPositive: boolean;
+    label: string;
   };
 }
 
@@ -26,15 +27,15 @@ const StatCard: React.FC<StatCardProps> = ({ title, value, icon: Icon, color, tr
       </div>
       {trend && (
         <div className="mt-4 flex items-center text-sm">
-          {trend.isPositive ? (
+          {trend.value !== null && (trend.isPositive ? (
             <ArrowUpRight className="h-4 w-4 text-emerald-500 mr-1" />
           ) : (
             <ArrowDownRight className="h-4 w-4 text-red-500 mr-1" />
-          )}
-          <span className={trend.isPositive ? 'text-emerald-600 font-medium' : 'text-red-600 font-medium'}>
-            {trend.value}%
+          ))}
+          <span className={trend.value === null ? 'text-slate-500 font-medium' : trend.isPositive ? 'text-emerald-600 font-medium' : 'text-red-600 font-medium'}>
+            {trend.value === null ? 'N/A' : `${trend.value}%`}
           </span>
-          <span className="text-slate-500 ml-2">vs last month</span>
+          <span className="text-slate-500 ml-2">{trend.label}</span>
         </div>
       )}
     </div>
