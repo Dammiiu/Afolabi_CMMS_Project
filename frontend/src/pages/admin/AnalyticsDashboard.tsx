@@ -108,9 +108,6 @@ const AnalyticsDashboard = () => {
           title="System Analytics" 
           description="Evaluate the effectiveness of the digital CMMS compared with the manual paper-based approach." 
         />
-        <div className="text-sm font-semibold text-slate-500 bg-white border border-slate-200 px-3 py-1.5 rounded-lg shadow-sm">
-          Live · refreshes every 30 seconds
-        </div>
       </div>
 
       {refreshError && (
