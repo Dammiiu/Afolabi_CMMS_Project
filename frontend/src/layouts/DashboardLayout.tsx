@@ -24,7 +24,7 @@ import {
 
 const DashboardLayout = () => {
   const { user, logout, loading } = useAuth();
-  const { notifications, markAllAsRead } = useNotifications();
+  const { notifications, markAsRead, markAllAsRead } = useNotifications();
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const location = useLocation();
 
@@ -161,7 +161,11 @@ const DashboardLayout = () => {
           </button>
           
           <div className="ml-auto flex items-center space-x-4">
-            <NotificationBell notifications={notifications} onMarkAllRead={markAllAsRead} />
+            <NotificationBell
+              notifications={notifications}
+              onMarkAllRead={markAllAsRead}
+              onMarkRead={markAsRead}
+            />
             <div className="h-6 w-[1px] bg-slate-200" />
             <Link to="/profile" className="flex items-center space-x-2 text-slate-600 hover:text-slate-900 transition-colors">
               <UserIcon className="h-5 w-5 text-slate-400" />

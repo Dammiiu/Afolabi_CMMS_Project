@@ -1,16 +1,29 @@
 import React, { useState } from 'react';
-import { Bell, Check, Trash2 } from 'lucide-react';
+import { Bell, Check } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
+import { Notification } from '../types';
+import { getNotificationTarget } from '../utils/notificationNavigation';
 
 interface NotificationBellProps {
-  notifications: any[];
-  onMarkAllRead: () => void;
+  notifications: Notification[];
+  onMarkAllRead: () => Promise<void>;
+  onMarkRead: (id: number) => Promise<void>;
 }
 
-const NotificationBell: React.FC<NotificationBellProps> = ({ notifications, onMarkAllRead }) => {
+const NotificationBell: React.FC<NotificationBellProps> = ({ notifications, onMarkAllRead, onMarkRead }) => {
   const [isOpen, setIsOpen] = useState(false);
   const navigate = useNavigate();
+  const { user } = useAuth();
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  const openNotification = async (notification: Notification) => {
+    await onMarkRead(notification.id);
+    setIsOpen(false);
+
+    const target = user && getNotificationTarget(notification, user.role);
+    navigate(target || '/notifications');
+  };
 
   return (
     <div className="relative">
@@ -33,7 +46,7 @@ const NotificationBell: React.FC<NotificationBellProps> = ({ notifications, onMa
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
               <h3 className="text-sm font-semibold text-slate-900">Notifications</h3>
               <button
-                onClick={onMarkAllRead}
+                onClick={() => void onMarkAllRead()}
                 className="text-xs text-primary-600 hover:text-primary-700 font-medium flex items-center"
               >
                 <Check className="h-3 w-3 mr-1" /> Mark all read
@@ -44,15 +57,16 @@ const NotificationBell: React.FC<NotificationBellProps> = ({ notifications, onMa
                 <div className="p-4 text-center text-sm text-slate-500">No new notifications</div>
               ) : (
                 notifications.slice(0, 5).map((n) => (
-                  <div
+                  <button
                     key={n.id}
-                    className={`px-4 py-3 border-b border-slate-50 hover:bg-slate-50 cursor-pointer ${
+                    onClick={() => void openNotification(n)}
+                    className={`block w-full px-4 py-3 border-b border-slate-50 text-left hover:bg-slate-50 ${
                       !n.is_read ? 'border-l-2 border-l-primary-500 bg-primary-50/30' : ''
                     }`}
                   >
                     <p className="text-sm text-slate-800">{n.message}</p>
                     <p className="text-xs text-slate-400 mt-1">{new Date(n.created_at).toLocaleString()}</p>
-                  </div>
+                  </button>
                 ))
               )}
             </div>

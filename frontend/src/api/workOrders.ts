@@ -4,6 +4,19 @@ import { WorkOrder, PaginatedResponse, TechnicianScore } from '../types';
 export const getWorkOrders = (params?: any): Promise<PaginatedResponse<WorkOrder>> => 
   api.get('/work-orders', { params });
 
+export const getAllWorkOrders = async (): Promise<WorkOrder[]> => {
+  const pageSize = 100;
+  const firstPage = await getWorkOrders({ skip: 0, limit: pageSize });
+  const workOrders = firstPage.items;
+
+  for (let skip = workOrders.length; skip < firstPage.total; skip += pageSize) {
+    const page = await getWorkOrders({ skip, limit: pageSize });
+    workOrders.push(...page.items);
+  }
+
+  return workOrders;
+};
+
 export const getWorkOrder = (id: number): Promise<WorkOrder> => 
   api.get(`/work-orders/${id}`);
 

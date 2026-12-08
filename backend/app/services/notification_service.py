@@ -45,8 +45,10 @@ async def create_notification(db: Session, user_id: int, message: str, related_r
     
     event = build_event(WSEvents.NEW_NOTIFICATION, {
         "id": notif.id,
+        "user_id": notif.user_id,
         "message": notif.message,
         "related_request_id": notif.related_request_id,
+        "is_read": notif.is_read,
         "created_at": notif.created_at.isoformat()
     })
     await manager.send_to_user(user_id, event)
@@ -74,8 +76,14 @@ async def notify_role(db: Session, role: str, message: str, related_request_id: 
     
     db.commit()
     
-    event = build_event(WSEvents.NEW_NOTIFICATION, {
-        "message": message,
-        "related_request_id": related_request_id
-    })
-    await manager.broadcast_to_role(db, role, event)
+    for notif in notifs:
+        db.refresh(notif)
+        event = build_event(WSEvents.NEW_NOTIFICATION, {
+            "id": notif.id,
+            "user_id": notif.user_id,
+            "message": notif.message,
+            "related_request_id": notif.related_request_id,
+            "is_read": notif.is_read,
+            "created_at": notif.created_at.isoformat()
+        })
+        await manager.send_to_user(notif.user_id, event)
