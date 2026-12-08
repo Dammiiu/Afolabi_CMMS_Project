@@ -101,6 +101,10 @@ Once the backend is running, visit:
 - **Swagger UI**: http://localhost:8000/docs
 - **ReDoc**: http://localhost:8000/redoc
 
+## Analytics
+
+Admin analytics exclude requests without a recorded submission audit event and entries marked as manual-era, test, or demo data. The report-to-assignment average uses the first recorded technician assignment for operational requests submitted in the last 30 days; the manual comparison baseline is 156 hours. Assignment timing is recorded when a supervisor assigns a work order.
+
 ## Project Structure
 
 ```

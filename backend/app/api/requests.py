@@ -4,14 +4,57 @@ from typing import Optional
 from app.core.dependencies import get_db, get_current_user, require_role
 from app.models.maintenance_request import MaintenanceRequest, StatusEnum, CategoryEnum
 from app.models.user import User, RoleEnum
-from app.schemas.maintenance_request import MaintenanceRequestCreate, MaintenanceRequestOut, TriageUpdate
+from app.models.audit_log import AuditLog
+from app.models.work_order import WorkOrder, WOStatusEnum
+from app.schemas.maintenance_request import MaintenanceRequestCreate, MaintenanceRequestOut, RequestStatusUpdate, TriageUpdate
 from app.services.workflow import process_submission, approve_request
+from app.services.notification_service import create_notification
 import uuid
 import os
 from app.config import settings
 import aiofiles
 
 router = APIRouter()
+
+
+async def _set_request_status(
+    db: Session,
+    req: MaintenanceRequest,
+    status: StatusEnum,
+    supervisor: User,
+    reason: Optional[str] = None
+) -> dict[str, str]:
+    previous_status = req.status
+    req.status = status
+    work_order_status = {
+        StatusEnum.in_progress: WOStatusEnum.in_progress,
+        StatusEnum.completed: WOStatusEnum.completed,
+        StatusEnum.closed: WOStatusEnum.closed,
+        StatusEnum.rejected: WOStatusEnum.closed
+    }.get(status)
+    if work_order_status is not None:
+        db.query(WorkOrder).filter(WorkOrder.request_id == req.id).update(
+            {WorkOrder.status: work_order_status},
+            synchronize_session="fetch"
+        )
+    db.add(AuditLog(
+        user_id=supervisor.id,
+        action="Updated Request Status",
+        entity_type="MaintenanceRequest",
+        entity_id=req.id,
+        details=f"Status changed from {previous_status.value} to {req.status.value}"
+        + (f": {reason}" if reason else "")
+    ))
+    db.commit()
+    if previous_status != req.status:
+        await create_notification(
+            db,
+            req.requestor_id,
+            f"Your request #{req.id} status was updated to {req.status.value.replace('_', ' ')}.",
+            req.id
+        )
+    return {"message": f"Status updated to {req.status.value}"}
+
 
 @router.post("", response_model=dict)
 async def create_request(
@@ -69,10 +112,29 @@ async def triage_request_endpoint(
     else:
         req = db.query(MaintenanceRequest).filter(MaintenanceRequest.id == id).first()
         if not req: raise HTTPException(404, "Not found")
-        req.status = triage_in.status
         req.priority = triage_in.priority
-        db.commit()
-        return {"message": f"Status updated to {req.status.value}"}
+        return await _set_request_status(
+            db, req, triage_in.status, supervisor, triage_in.reason
+        )
+
+@router.patch("/{id}/status", response_model=dict)
+async def update_request_status(
+    id: int,
+    status_in: RequestStatusUpdate,
+    db: Session = Depends(get_db),
+    supervisor: User = Depends(require_role(["supervisor", "admin"]))
+):
+    req = db.query(MaintenanceRequest).filter(MaintenanceRequest.id == id).first()
+    if not req:
+        raise HTTPException(404, "Not found")
+
+    if status_in.status == StatusEnum.approved:
+        work_order = await approve_request(db, req.id, supervisor, req.priority)
+        return {"message": "Approved and Work Order created", "work_order_id": work_order.id}
+
+    return await _set_request_status(
+        db, req, status_in.status, supervisor, status_in.reason
+    )
 
 @router.post("/{id}/upload-photo")
 async def upload_photo(id: int, file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):

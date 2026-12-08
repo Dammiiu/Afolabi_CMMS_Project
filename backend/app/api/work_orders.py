@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.core.dependencies import get_db, get_current_user, require_role
-from app.models.work_order import WorkOrder, WOStatusEnum
+from app.models.work_order import WorkOrder, WorkOrderAssignment, WOStatusEnum
 from app.models.user import User, RoleEnum
 from app.schemas.work_order import WorkOrderOut
 from app.schemas.maintenance_record import MaintenanceRecordCreate
@@ -35,6 +35,10 @@ async def assign_work_order(id: int, assign_data: AssignTech, db: Session = Depe
     if not wo: raise HTTPException(404, "Not found")
     wo.assigned_technician_id = assign_data.technician_id
     wo.status = WOStatusEnum.assigned
+    db.add(WorkOrderAssignment(
+        work_order_id=wo.id,
+        technician_id=assign_data.technician_id
+    ))
     db.commit()
     
     from app.services.notification_service import create_notification
