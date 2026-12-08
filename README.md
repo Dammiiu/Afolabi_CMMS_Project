@@ -85,15 +85,9 @@ npm run dev
 
 The frontend will be available at `http://localhost:5173`.
 
-### Demo Accounts (after seeding)
+### Accounts
 
-| Role | Email | Password |
-|------|-------|----------|
-| Admin | admin@aatu.edu.ng | Admin@123 |
-| Supervisor | folake.adeyemi@aatu.edu.ng | Super@123 |
-| Supervisor | ibrahim.yusuf@aatu.edu.ng | Super@123 |
-| Technician | tunde.bello@aatu.edu.ng | Tech@123 |
-| Requestor | student1@aatu.edu.ng | User@123 |
+Register a requestor account through the app. Staff accounts are managed by an administrator. Do not store account credentials in the repository.
 
 ## API Documentation
 

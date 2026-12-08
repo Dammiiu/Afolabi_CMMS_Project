@@ -9,7 +9,7 @@ from app.schemas.user import UserCreate, UserOut, Token
 
 router = APIRouter()
 
-@router.post("/register", response_model=UserOut)
+@router.post("/register", response_model=Token)
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
     if db.query(User).filter(User.email == user_in.email).first():
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -25,7 +25,14 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
-    return new_user
+    access_token = create_access_token(data={"sub": str(new_user.id), "role": new_user.role.value})
+    refresh_token = create_refresh_token(data={"sub": str(new_user.id)})
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "user": new_user
+    }
 
 @router.post("/login", response_model=Token)
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
