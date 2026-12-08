@@ -1,6 +1,11 @@
 from datetime import datetime, timedelta
 
-from app.api.analytics import get_by_category, get_overview, get_response_time_trend
+from app.api.analytics import (
+    _average_report_to_assignment_hours,
+    get_by_category,
+    get_overview,
+    get_response_time_trend
+)
 from app.models.location import BuildingTypeEnum, Location
 from app.models.maintenance_request import CategoryEnum, MaintenanceRequest, PriorityEnum, StatusEnum
 from app.models.user import RoleEnum, User
@@ -80,19 +85,28 @@ def test_analytics_use_first_assignment_and_exclude_seeded_requests(db_session):
     ))
     add_request("Fault two", 8, StatusEnum.in_progress, 4)
     add_request("Awaiting assignment", 6, StatusEnum.triaged)
+    add_request("Assignment predates report", 7, StatusEnum.approved, -1)
+    add_request("Outside evaluation period", 31 * 24, StatusEnum.approved, 1)
     add_request("[TEST] Synthetic fault", 9, StatusEnum.approved, 1)
     add_request("[MANUAL ERA] Historical paper request", 12, StatusEnum.completed, 1)
 
     overview = get_overview(db_session, User(role=RoleEnum.admin))
+    average, sample_size = _average_report_to_assignment_hours(db_session, now)
     trend = get_response_time_trend(db_session, User(role=RoleEnum.admin))
     categories = get_by_category(db_session, User(role=RoleEnum.admin))
 
-    assert overview["total_requests"] == 3
+    assert overview["total_requests"] == 5
     assert overview["avg_response_time_hours"] == 3.0
     assert overview["average_response_sample_size"] == 2
+    assert average == 3.0
+    assert sample_size == 2
     assert overview["reduction_vs_manual_baseline_percent"] == 98.1
     assert trend == [
         {"name": "Manual Baseline", "hours": 156.0},
         {"name": "CMMS Report-to-Assignment", "hours": 3.0}
     ]
-    assert categories == [{"category": "electrical", "count": 3}]
+    assert categories == [{"category": "electrical", "count": 5}]
+
+
+def test_analytics_do_not_invent_assignment_average_without_data(db_session):
+    assert _average_report_to_assignment_hours(db_session, datetime.utcnow()) == (None, 0)

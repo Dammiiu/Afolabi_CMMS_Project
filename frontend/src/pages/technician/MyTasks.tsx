@@ -1,18 +1,49 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getWorkOrders } from '../../api/workOrders';
 import { WorkOrder } from '../../types';
 import PageHeader from '../../components/PageHeader';
 import PriorityBadge from '../../components/PriorityBadge';
 import { Clock } from 'lucide-react';
+import { useToast } from '../../contexts/ToastContext';
 
 const MyTasks = () => {
   const [tasks, setTasks] = useState<WorkOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { addToast } = useToast();
 
   useEffect(() => {
-    getWorkOrders().then(res => setTasks(res.items)).catch(console.error);
+    getWorkOrders()
+      .then(res => setTasks(res.items))
+      .catch((error) => {
+        console.error(error);
+        setLoadError(true);
+      })
+      .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    const requestIdParam = searchParams.get('requestId');
+    if (loading || !requestIdParam) return;
+
+    const requestId = Number(requestIdParam);
+    setSearchParams({}, { replace: true });
+    if (!Number.isInteger(requestId) || requestId < 1) {
+      addToast('This notification has an invalid request link', 'error');
+      return;
+    }
+    if (loadError) {
+      addToast(`Could not load the task for request #${requestId}`, 'error');
+      return;
+    }
+
+    const task = tasks.find((item) => item.request_id === requestId);
+    if (task) navigate(`/technician/tasks/${task.id}`);
+    else addToast(`No assigned task was found for request #${requestId}`, 'error');
+  }, [loading, loadError, tasks, searchParams, setSearchParams, navigate, addToast]);
 
   const cols = [
     { id: 'pending', title: 'Pending', bg: 'bg-amber-50', header: 'bg-amber-500', items: tasks.filter(t => t.status === 'assigned' || t.status === 'pending') },
