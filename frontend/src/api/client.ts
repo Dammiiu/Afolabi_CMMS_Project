@@ -11,6 +11,11 @@ const api = axios.create({
   baseURL,
 });
 
+export const getUploadUrl = (path: string): string => {
+  if (/^https?:\/\//i.test(path)) return path;
+  return new URL(path, new URL(baseURL).origin).toString();
+};
+
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('access_token');
   if (token) {
