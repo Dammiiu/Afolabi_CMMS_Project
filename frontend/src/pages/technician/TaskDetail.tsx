@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getUploadUrl } from '../../api/client';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getWorkOrder, startWorkOrder, completeWorkOrder } from '../../api/workOrders';
 import { getInventory } from '../../api/inventory';
@@ -195,13 +196,13 @@ const TaskDetail = () => {
               <div className="space-y-2">
                 <h4 className="text-sm font-semibold text-slate-600">Attached Photo:</h4>
                 <a 
-                  href={task.request.photo_attachment} 
+                  href={getUploadUrl(task.request.photo_attachment)}
                   target="_blank" 
                   rel="noreferrer"
                   className="block overflow-hidden rounded-xl border border-slate-200 max-w-md hover:shadow-md transition-shadow"
                 >
                   <img 
-                    src={task.request.photo_attachment} 
+                    src={getUploadUrl(task.request.photo_attachment)}
                     alt="Fault attachment" 
                     className="max-h-64 object-cover w-full" 
                   />

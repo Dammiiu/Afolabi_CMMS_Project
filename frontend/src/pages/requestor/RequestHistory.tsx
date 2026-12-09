@@ -9,6 +9,7 @@ import SearchBar from '../../components/SearchBar';
 import Modal from '../../components/Modal';
 import { useSearchParams } from 'react-router-dom';
 import { useToast } from '../../contexts/ToastContext';
+import { getUploadUrl } from '../../api/client';
 
 const RequestHistory = () => {
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
@@ -174,7 +175,7 @@ const RequestHistory = () => {
             {selectedReq.photo_attachment && (
               <div>
                 <p className="text-sm text-slate-500 mb-1">Attached Photo</p>
-                <img src={selectedReq.photo_attachment} alt="Attachment" className="max-h-48 rounded-lg border border-slate-200" />
+                <img src={getUploadUrl(selectedReq.photo_attachment)} alt="Attachment" className="max-h-48 rounded-lg border border-slate-200" />
               </div>
             )}
           </div>

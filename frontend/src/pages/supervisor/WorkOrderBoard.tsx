@@ -10,6 +10,7 @@ import Modal from '../../components/Modal';
 import { useToast } from '../../contexts/ToastContext';
 import { Wrench, UserCheck, Calendar, FileText, ClipboardList, Info } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { getUploadUrl } from '../../api/client';
 
 const WorkOrderBoard = () => {
   const [orders, setOrders] = useState<WorkOrder[]>([]);
@@ -261,13 +262,13 @@ const WorkOrderBoard = () => {
                 <div>
                   <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Photo Attachment</h4>
                   <a 
-                    href={selectedOrder.request.photo_attachment} 
+                    href={getUploadUrl(selectedOrder.request.photo_attachment)}
                     target="_blank" 
                     rel="noreferrer"
                     className="block overflow-hidden rounded-lg border border-slate-200 hover:border-primary-500 transition-colors"
                   >
                     <img 
-                      src={selectedOrder.request.photo_attachment} 
+                      src={getUploadUrl(selectedOrder.request.photo_attachment)}
                       alt="Fault attachment" 
                       className="max-h-36 w-full object-cover" 
                     />
